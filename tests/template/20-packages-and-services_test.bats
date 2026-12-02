@@ -5,7 +5,7 @@
 # installs and the boundary around it: filesystem overlays and their units
 # belong to 10-overlay.sh. The script sources /ctx/build/copr-helpers.sh, so
 # each test rewrites a throwaway copy to point at a sandbox context and stubs
-# dnf5, systemctl and rsync.
+# dnf5, systemctl, rsync and authselect.
 #
 # Run with: bats tests/template/20-packages-and-services_test.bats
 
@@ -22,6 +22,7 @@ setup() {
 	DNF5_LOG="${TEST_ROOT}/logs/dnf5.log"
 	SYSTEMCTL_LOG="${TEST_ROOT}/logs/systemctl.log"
 	RSYNC_LOG="${TEST_ROOT}/logs/rsync.log"
+	AUTHSELECT_LOG="${TEST_ROOT}/logs/authselect.log"
 
 	mkdir -p "${STUB_BIN}" "${TEST_ROOT}/logs" "${CTX}/build"
 
@@ -32,9 +33,9 @@ setup() {
 	sed -e "s#/ctx/#${CTX}/#g" "${BUILD_SRC}" >"${SCRIPT}"
 
 	export PATH="${STUB_BIN}:${PATH}"
-	export DNF5_LOG SYSTEMCTL_LOG RSYNC_LOG
+	export DNF5_LOG SYSTEMCTL_LOG RSYNC_LOG AUTHSELECT_LOG
 
-	for tool in dnf5 systemctl rsync; do
+	for tool in dnf5 systemctl rsync authselect; do
 		local log_var
 		log_var="$(printf '%s' "${tool}" | tr '[:lower:]' '[:upper:]')_LOG"
 		cat >"${STUB_BIN}/${tool}" <<EOF
@@ -78,7 +79,17 @@ teardown() {
 	[ "$status" -eq 0 ]
 
 	mapfile -t calls <"${DNF5_LOG}"
-	[ "${calls[0]}" = "install -y just gum fzf jq" ]
+	[ "${calls[0]}" = "install -y just gum fzf jq fprintd fprintd-pam" ]
+}
+
+@test "20-packages-and-services: enables fingerprint authentication through authselect" {
+	run bash "${SCRIPT}"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"::group:: Enable fingerprint authentication"* ]]
+
+	mapfile -t calls <"${AUTHSELECT_LOG}"
+	[ "${#calls[@]}" -eq 1 ]
+	[ "${calls[0]}" = "enable-feature with-fingerprint" ]
 }
 
 @test "20-packages-and-services: installs uupd from its COPR in isolation" {
