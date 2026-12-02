@@ -63,8 +63,14 @@ bind_keys() {
 	cp "${BINDS}" "${dir}/etc/"
 	cp "${SCRIPT_DIR}/../../custom/files/etc/niri/omadora-look.kdl" "${dir}/etc/"
 	sed -i 's|^spawn-at-startup "waybar"$|spawn-at-startup "noctalia" "--daemon"|' "${dir}/etc/config.kdl"
+	sed -i '/^spawn-at-startup "noctalia" "--daemon"$/a spawn-at-startup "/usr/libexec/polkit-mate-authentication-agent-1"' "${dir}/etc/config.kdl"
 	printf '\ninclude "omadora-binds.kdl"\n\ninclude "omadora-look.kdl"\n\ninclude "~/.config/niri/noctalia.kdl"\n' >>"${dir}/etc/config.kdl"
 	cp -rT "${SCRIPT_DIR}/../../custom/files/usr/share/omadora/skel" "${dir}/home"
 	HOME="${dir}/home" run niri validate -c "${dir}/etc/config.kdl"
 	[ "$status" -eq 0 ]
+}
+
+@test "niri-polkit: the desktop script installs mate-polkit and starts its agent with Niri" {
+	grep -qE '^[[:space:]]+mate-polkit \\$' "${DESKTOP}"
+	grep -qF 'spawn-at-startup "/usr/libexec/polkit-mate-authentication-agent-1"' "${DESKTOP}"
 }
