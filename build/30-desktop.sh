@@ -18,6 +18,11 @@ set -euo pipefail
 #   gnome-keyring-pam           pam_gnome_keyring.so; unlocks the keyring at SDDM
 #                               login (the sddm PAM stack skips it when absent)
 #   xwayland-satellite          X11 app support for Niri
+#   mate-polkit                 polkit authentication agent; without one, polkit
+#                               denies prompts outright (fprintd-enroll, GUI
+#                               admin actions). Fedora retired polkit-gnome.
+#                               Niri starts it explicitly: the package's own
+#                               autostart entry only applies under MATE.
 #
 # Noctalia handles idle (lock, screen off, suspend) and night light itself, so
 # swayidle and gammastep are not installed. Its idle timeouts are in
@@ -43,6 +48,7 @@ dnf5 install -y \
 	gnome-keyring \
 	gnome-keyring-pam \
 	xwayland-satellite \
+	mate-polkit \
 	power-profiles-daemon \
 	alacritty \
 	chezmoi \
@@ -62,6 +68,13 @@ if ! grep -qx 'spawn-at-startup "waybar"' /etc/niri/config.kdl; then
 	exit 1
 fi
 sed -i 's|^spawn-at-startup "waybar"$|spawn-at-startup "noctalia" "--daemon"|' /etc/niri/config.kdl
+# Start the polkit agent next to the shell.
+sed -i '/^spawn-at-startup "noctalia" "--daemon"$/a spawn-at-startup "/usr/libexec/polkit-mate-authentication-agent-1"' /etc/niri/config.kdl
+if [[ ! -x /usr/libexec/polkit-mate-authentication-agent-1 ]] ||
+	! grep -qxF 'spawn-at-startup "/usr/libexec/polkit-mate-authentication-agent-1"' /etc/niri/config.kdl; then
+	echo "::error::the polkit agent binary or its autostart line is missing; update this script" >&2
+	exit 1
+fi
 
 # The stock binds call fuzzel, swaylock, playerctl and brightnessctl, none of
 # which is installed, and wpctl, which would bypass Noctalia's volume OSD. Point
