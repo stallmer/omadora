@@ -15,6 +15,8 @@ set -euo pipefail
 #   fzf   - ujust --choose, without a first-use Homebrew download
 #   jq    - the ublue setup hooks and several recipes
 #   uupd  - background update policy, from the ublue-os/packages COPR
+#   fprintd, fprintd-pam - fingerprint reader support (Framework 13's Goodix
+#         reader) and its PAM module; users enroll with `fprintd-enroll`
 ###############################################################################
 
 # Source helper functions
@@ -26,7 +28,14 @@ shopt -s nullglob
 
 echo "::group:: Install Default Packages"
 
-dnf5 install -y just gum fzf jq
+dnf5 install -y just gum fzf jq fprintd fprintd-pam
+
+echo "::endgroup::"
+
+echo "::group:: Enable fingerprint authentication"
+
+# Adds pam_fprintd to the PAM stack (sudo, polkit). Password stays the fallback.
+authselect enable-feature with-fingerprint
 
 echo "::endgroup::"
 
