@@ -77,9 +77,36 @@ wait_for_uupd() {
 	return 1
 }
 
+# `systemctl start uupd.service` blocks until the whole update is done, which can take
+# many minutes, and uupd writes its progress to the journal, not to this terminal. So
+# follow the unit's journal while it runs, otherwise the screen stays blank and it is
+# impossible to tell a long download from a hang. OMADORA_UPDATE_FOLLOW_FLUSH is how
+# many seconds to let the last lines arrive before the follower is stopped (tests: 0).
+follow_flush="${OMADORA_UPDATE_FOLLOW_FLUSH:-1}"
+follow_pid=""
+start_follow() {
+	sudo journalctl -u uupd.service -f -n 0 -o cat </dev/null &
+	follow_pid=$!
+}
+stop_follow() {
+	if [[ -n "${follow_pid}" ]]; then
+		sleep "${follow_flush}"
+		kill "${follow_pid}" 2>/dev/null || true
+		wait "${follow_pid}" 2>/dev/null || true
+		follow_pid=""
+	fi
+}
+trap stop_follow EXIT
+
 staged=0
 if ((do_system)); then
 	echo "==> Updating the system image, Flatpaks and Homebrew"
+	# Ask for the password or fingerprint now, so the long silent wait that follows is
+	# not mistaken for the prompt still being open.
+	sudo -v
+	echo "==> Running the update; this can take several minutes. Progress follows."
+	SECONDS=0
+	start_follow
 	for ((attempt = 1; attempt <= attempts; attempt++)); do
 		# The same service the update timer runs; it carries the SELinux context bootc needs.
 		if sudo systemctl start uupd.service; then
@@ -96,6 +123,8 @@ if ((do_system)); then
 		sudo systemctl reset-failed uupd.service || true
 		sleep "${retry_delay}"
 	done
+	stop_follow
+	printf '==> System update finished in %dm%02ds\n' $((SECONDS / 60)) $((SECONDS % 60))
 
 	# uupd.service has ConditionACPower=true, so on battery systemd skips it and
 	# `systemctl start` still succeeds. Without this check the script would find

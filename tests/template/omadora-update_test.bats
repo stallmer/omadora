@@ -27,9 +27,21 @@ setup() {
 	mkdir -p "${STUB_BIN}"
 
 	# sudo runs its arguments, so the stubbed systemctl and bootc log themselves.
+	# `sudo -v` (ask for the password up front) and the journal follower log to
+	# FOLLOW_LOG, not CALL_LOG: the follower runs in the background, so its log lines
+	# would race with the ordered calls the tests check.
 	cat >"${STUB_BIN}/sudo" <<'STUB'
 #!/usr/bin/bash
+if [ "$1" = "-v" ]; then echo "sudo -v" >> "${FOLLOW_LOG}"; exit 0; fi
 exec "$@"
+STUB
+	# Stands in for `journalctl -f`: runs until the script stops it, and records its pid.
+	cat >"${STUB_BIN}/journalctl" <<'STUB'
+#!/usr/bin/bash
+echo "journalctl $*" >> "${FOLLOW_LOG}"
+echo "$$" > "${FOLLOW_LOG}.pid"
+trap 'exit 0' TERM
+while :; do sleep 0.1; done
 STUB
 	cat >"${STUB_BIN}/systemctl" <<'STUB'
 #!/usr/bin/bash
@@ -83,7 +95,9 @@ STUB
 	chmod +x "${STUB_BIN}"/*
 
 	export PATH="${STUB_BIN}:${PATH}"
-	export CALL_LOG
+	FOLLOW_LOG="${TEST_ROOT}/follow.log"
+	export CALL_LOG FOLLOW_LOG
+	export OMADORA_UPDATE_FOLLOW_FLUSH=0
 	export OMADORA_UPDATE_RETRY_DELAY=0
 	export OMADORA_UPDATE_POLL_INTERVAL=0
 	unset STAGED UUPD_FAILS SETUP_FAIL BOOTC_FAIL JQ_FAIL BOOTC_NOISE BOOTC_GARBAGE ACTIVE_SEQ RESULT OMADORA_UPDATE_POLL_LIMIT
@@ -266,4 +280,53 @@ STUB
 	CONDITION_RESULT=no run "${UPDATE_SRC}" --system
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"plug in"* ]]
+}
+
+# The journal follower must not outlive the script.
+follower_stopped() {
+	[ -f "${FOLLOW_LOG}.pid" ] || return 1
+	! kill -0 "$(cat "${FOLLOW_LOG}.pid")" 2>/dev/null
+}
+
+@test "omadora-update: asks for sudo first, then follows the uupd journal during the update" {
+	run "${UPDATE_SRC}" --system
+	[ "$status" -eq 0 ]
+	mapfile -t follow <"${FOLLOW_LOG}"
+	[ "${follow[0]}" = "sudo -v" ]
+	[ "${follow[1]}" = "journalctl -u uupd.service -f -n 0 -o cat" ]
+	follower_stopped
+	[[ "$output" == *"can take several minutes"* ]]
+}
+
+@test "omadora-update: reports how long the system update took" {
+	run "${UPDATE_SRC}" --system
+	[ "$status" -eq 0 ]
+	[[ "$output" =~ System\ update\ finished\ in\ [0-9]+m[0-9]{2}s ]]
+}
+
+@test "omadora-update: --dotfiles neither asks for sudo nor follows the journal" {
+	run "${UPDATE_SRC}" --dotfiles
+	[ "$status" -eq 0 ]
+	[ ! -e "${FOLLOW_LOG}" ]
+}
+
+@test "omadora-update: the journal follower is stopped when uupd fails for good" {
+	UUPD_FAILS=99 ACTIVE_SEQ="failed" run "${UPDATE_SRC}"
+	[ "$status" -eq 1 ]
+	follower_stopped
+	[[ "$output" != *"System update finished"* ]]
+}
+
+@test "omadora-update: the journal follower is stopped when the battery check stops the run" {
+	CONDITION_RESULT=no run "${UPDATE_SRC}"
+	[ "$status" -eq 1 ]
+	follower_stopped
+}
+
+@test "omadora-update: one follower covers the retries" {
+	UUPD_FAILS=1 ACTIVE_SEQ="failed" run "${UPDATE_SRC}"
+	[ "$status" -eq 0 ]
+	run grep -c '^journalctl' "${FOLLOW_LOG}"
+	[ "$output" = "1" ]
+	follower_stopped
 }
