@@ -51,7 +51,7 @@ COPY --from=brew /system_files /oci/brew
 
 # Base Image - Fedora Atomic plus uBlue hardware support (akmods, signing, ujust), no desktop
 # Renovate will keep the digest pin up to date.
-FROM ghcr.io/ublue-os/base-main:44@sha256:2bb1510ba98867ffba722e161b22120b72231477a5f7f8795ec8956862edd248
+FROM ghcr.io/ublue-os/base-main:45@sha256:59a920d0f4c6c4cfd7995c247256cc84819300438da6e1d0390e3c38b4e9ebf1
 
 # Image identity - these define how bootc, fastfetch, and the ublue ecosystem
 # recognize your image. Change these to match your project name.
