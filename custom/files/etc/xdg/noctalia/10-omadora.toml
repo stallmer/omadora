@@ -19,6 +19,11 @@ timeout = 900
 action = "lock_and_suspend"
 enabled = true
 
+# Lock screen: accept a fingerprint through fprintd alongside the password.
+# Noctalia talks to fprintd directly, not through PAM. Enroll with fprintd-enroll.
+[lockscreen]
+fingerprint = true
+
 # Theme. Noctalia re-renders the enabled templates into the apps' config
 # whenever the palette changes. Switch with `omadora-theme-set`.
 [theme]
