@@ -16,7 +16,7 @@ prefix auto-discovery. The numbers communicate intent.
 | `30-desktop.sh` | Installs the Niri compositor, the Noctalia shell, SDDM and the desktop support packages, ships `/etc/niri/config.kdl` with Noctalia autostart, and enables SDDM. |
 | `30-tailscale.sh` | Installs Tailscale from the vendor RPM repository (removed again after install) and enables `tailscaled`. Joining a tailnet is a first-boot action; the image holds no auth key. |
 | `32-sddm-theme.sh` | Installs the Noctalia-style SDDM login theme from a pinned upstream commit (sha256-checked) and links its settings file to `/etc/omadora/sddm-theme.conf`, which `omadora-theme-set` updates through a polkit helper. |
-| `35-macbook-audio.sh` | Builds the patched Cirrus CS4208 audio module for the 12" MacBook against the image's kernel and installs it in `/usr/lib/modules/<kernel>/updates`. The driver is pinned by commit and sha256, and `35-macbook-audio-resume.patch` adds a resume callback so audio survives system sleep. Machines without that codec never load it. |
+| `35-macbook-audio.sh` | Builds the patched Cirrus CS4208 audio module for the 12" MacBook against the image's kernel and installs it in `/usr/lib/modules/<kernel>/updates`. The driver is pinned by commit and sha256, and `35-macbook-audio-resume.patch` adds a resume callback so audio survives system sleep. If the Fedora mirrors no longer carry `kernel-devel` for the image's kernel, it installs Koji's Fedora-signed copy after checking the signature. Machines without that codec never load it. |
 | `90-cleanup.sh` | Finalises package and Flatpak sources, prunes build artifacts, and prepares for `bootc container lint`. |
 
 Helpers, not phases: `copr-helpers.sh` (sourced), `validate-brewfiles.sh`, and

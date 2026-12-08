@@ -51,18 +51,8 @@ if [[ "${#kernels[@]}" -ne 1 ]]; then
 fi
 kver="${kernels[0]}"
 
-# Install only the build tools the image lacks, and remember which, so the
-# cleanup removes exactly those.
-want=(gcc make patch wget "kernel-devel-${kver}")
-installed_here=()
-for pkg in "${want[@]}"; do
-	rpm -q "${pkg}" >/dev/null 2>&1 || installed_here+=("${pkg}")
-done
-if [[ "${#installed_here[@]}" -gt 0 ]]; then
-	dnf5 install -y "${installed_here[@]}"
-fi
-
 tmp="$(mktemp -d)"
+installed_here=()
 cleanup() {
 	rm -rf "${tmp}"
 	if [[ "${#installed_here[@]}" -gt 0 ]]; then
@@ -70,6 +60,72 @@ cleanup() {
 	fi
 }
 trap cleanup EXIT
+
+# Install only the build tools the image lacks, and remember which, so the
+# cleanup removes exactly those.
+tools=()
+for pkg in gcc make patch wget; do
+	rpm -q "${pkg}" >/dev/null 2>&1 || tools+=("${pkg}")
+done
+if [[ "${#tools[@]}" -gt 0 ]]; then
+	dnf5 install -y "${tools[@]}"
+	installed_here+=("${tools[@]}")
+fi
+
+# kernel-devel must match the image's kernel exactly, but Fedora's mirrors keep
+# only the newest kernel. When base-main ships an older one, dnf cannot find it
+# (December 6, 2026: the image had 7.3.6 after Fedora had moved to 7.3.7, and
+# every build failed here). Koji keeps every build, so fall back to its signed
+# copy, and install it only if its signature checks out against the image's
+# own Fedora key. Koji's top-level RPMs are unsigned; the signed copies are
+# under data/signed/<key id>/.
+install_kernel_devel_from_koji() {
+	local version="${kver%%-*}" rest="${kver#*-}"
+	local arch="${rest##*.}" release="${rest%.*}"
+	local base="https://kojipkgs.fedoraproject.org/packages/kernel/${version}/${release}/data/signed"
+	local name key="" dir rpmfile="${tmp}/${kdevel}.rpm" keyid check
+	name="RPM-GPG-KEY-fedora-$(rpm -E %fedora)-primary"
+
+	# fedora-gpg-keys ships the keys in /usr/share/pki/rpm-gpg; older
+	# releases had them in /etc/pki/rpm-gpg.
+	for dir in /usr/share/pki/rpm-gpg /etc/pki/rpm-gpg; do
+		if [[ -f "${dir}/${name}" ]]; then
+			key="${dir}/${name}"
+			break
+		fi
+	done
+	if [[ -z "${key}" ]]; then
+		echo "::error::Fedora signing key ${name} is missing" >&2
+		exit 1
+	fi
+	# Importing a key that is already there is harmless; the signature check
+	# below is the gate either way.
+	rpmkeys --import "${key}" || true
+
+	for keyid in $(curl --fail --retry 3 --silent --show-error --location "${base}/" |
+		grep -oE 'href="[0-9a-f]{8}/"' | grep -oE '[0-9a-f]{8}'); do
+		curl --fail --retry 3 --silent --show-error --location \
+			--output "${rpmfile}" "${base}/${keyid}/${arch}/${kdevel}.rpm" || continue
+		check="$(rpmkeys --checksig "${rpmfile}" 2>&1 || true)"
+		if [[ "${check}" == *"signatures OK"* ]]; then
+			echo "Installing ${kdevel} from Koji (signed copy ${keyid}): ${check}"
+			dnf5 install -y "${rpmfile}"
+			return 0
+		fi
+		echo "Rejected Koji copy ${keyid}: ${check}" >&2
+	done
+	echo "::error::no Fedora-signed ${kdevel} found on Koji" >&2
+	exit 1
+}
+
+kdevel="kernel-devel-${kver}"
+if ! rpm -q "${kdevel}" >/dev/null 2>&1; then
+	if ! dnf5 install -y "${kdevel}"; then
+		echo "${kdevel} is not on the Fedora mirrors; trying Koji"
+		install_kernel_devel_from_koji
+	fi
+	installed_here+=("${kdevel}")
+fi
 
 curl --fail --retry 3 --silent --show-error --location \
 	--output "${tmp}/driver.tar.gz" "${URL}"
