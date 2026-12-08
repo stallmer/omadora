@@ -14,6 +14,9 @@
 # RESULT is the Result value (default success). After the start it also reads
 # ConditionResult: CONDITION_RESULT=no simulates systemd skipping the unit because
 # a start condition was unmet, such as ConditionACPower on battery (default yes).
+# JOURNAL_LINES makes the journalctl stub print those lines to the follower before it
+# waits; the uupd start then waits until they are written. The follower's formatter is
+# the one jq call that runs the real jq (REAL_JQ), so its output can be checked.
 #
 # Run with: bats tests/template/omadora-update_test.bats
 
@@ -40,6 +43,8 @@ STUB
 #!/usr/bin/bash
 echo "journalctl $*" >> "${FOLLOW_LOG}"
 echo "$$" > "${FOLLOW_LOG}.pid"
+if [ -n "${JOURNAL_LINES:-}" ]; then printf '%s\n' "${JOURNAL_LINES}"; fi
+touch "${FOLLOW_LOG}.ready"
 trap 'exit 0' TERM
 while :; do sleep 0.1; done
 STUB
@@ -58,6 +63,9 @@ if [ "$1" = "show" ]; then
     *"-p ConditionResult"*) echo "${CONDITION_RESULT:-yes}" ;;
   esac
   exit 0
+fi
+if [ "$1 $2" = "start uupd.service" ] && [ -n "${JOURNAL_LINES:-}" ]; then
+  for _ in $(seq 50); do [ -e "${FOLLOW_LOG}.ready" ] && break; sleep 0.1; done
 fi
 if [ "$1 $2" = "start uupd.service" ] && [ -n "${UUPD_FAILS:-}" ]; then
   n="$(grep -c '^systemctl start uupd.service$' "${CALL_LOG}")"
@@ -78,6 +86,11 @@ echo '{}'
 STUB
 	cat >"${STUB_BIN}/jq" <<'STUB'
 #!/usr/bin/bash
+if [ "${1:-}" = "--unbuffered" ]; then
+  # The journal formatter: the real jq when there is one, else pass lines through.
+  if [ -n "${REAL_JQ:-}" ]; then exec "${REAL_JQ}" "$@"; fi
+  exec cat
+fi
 input="$(cat)"
 case "${input}" in
   "{"*) ;;
@@ -94,13 +107,14 @@ exit 0
 STUB
 	chmod +x "${STUB_BIN}"/*
 
+	REAL_JQ="$(command -v jq || true)"
 	export PATH="${STUB_BIN}:${PATH}"
 	FOLLOW_LOG="${TEST_ROOT}/follow.log"
-	export CALL_LOG FOLLOW_LOG
+	export CALL_LOG FOLLOW_LOG REAL_JQ
 	export OMADORA_UPDATE_FOLLOW_FLUSH=0
 	export OMADORA_UPDATE_RETRY_DELAY=0
 	export OMADORA_UPDATE_POLL_INTERVAL=0
-	unset STAGED UUPD_FAILS SETUP_FAIL BOOTC_FAIL JQ_FAIL BOOTC_NOISE BOOTC_GARBAGE ACTIVE_SEQ RESULT OMADORA_UPDATE_POLL_LIMIT
+	unset STAGED UUPD_FAILS SETUP_FAIL BOOTC_FAIL JQ_FAIL BOOTC_NOISE BOOTC_GARBAGE ACTIVE_SEQ RESULT OMADORA_UPDATE_POLL_LIMIT JOURNAL_LINES
 }
 
 @test "omadora-update: the default run updates the system and then the dotfiles" {
@@ -320,6 +334,23 @@ follower_stopped() {
 @test "omadora-update: the journal follower is stopped when the battery check stops the run" {
 	CONDITION_RESULT=no run "${UPDATE_SRC}"
 	[ "$status" -eq 1 ]
+	follower_stopped
+	# Nothing ran on battery, so it must not claim a finished update.
+	[[ "$output" != *"System update finished"* ]]
+}
+
+@test "omadora-update: uupd's JSON log is shown as readable lines, without debug records, before the summary" {
+	[ -n "${REAL_JQ}" ] || skip "jq is not installed"
+	JOURNAL_LINES='{"level":"DEBUG","msg":"Hardware module","module":"hardware"}
+{"level":"INFO","msg":"Updating","module":"system","status":"Downloading"}
+{"level":"WARN","msg":"Network is not ready"}
+a line that is not JSON' run "${UPDATE_SRC}" --system
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Updating [system, Downloading]"*"System update finished"* ]]
+	[[ "$output" == *"WARN: Network is not ready"* ]]
+	[[ "$output" == *"a line that is not JSON"* ]]
+	[[ "$output" != *"Hardware module"* ]]
+	[[ "$output" != *'"level"'* ]]
 	follower_stopped
 }
 
