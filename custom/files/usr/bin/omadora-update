@@ -77,9 +77,78 @@ wait_for_uupd() {
 	return 1
 }
 
+# `systemctl start uupd.service` blocks until the whole update is done, which can take
+# many minutes, and uupd writes its progress to the journal, not to this terminal. So
+# follow the unit's journal while it runs, otherwise the screen stays blank and it is
+# impossible to tell a long download from a hang. OMADORA_UPDATE_FOLLOW_FLUSH is how
+# many seconds to let the last lines arrive before the follower is stopped (tests: 0).
+follow_flush="${OMADORA_UPDATE_FOLLOW_FLUSH:-1}"
+follow_dir=""
+follow_pid=""
+format_pid=""
+
+# uupd.service runs `uupd --log-level=debug --json`, so each journal line is a JSON
+# record such as {"level":"INFO","msg":"Updating","module":"system","status":"..."}.
+# Print the message of each record at info level and above, with its module and
+# status, and pass any line that is not JSON through unchanged.
+format_uupd_log() {
+	jq --unbuffered -R -r '
+		(fromjson? // {msg: .})
+		| if type == "object" then . else {msg: tostring} end
+		| select((.level // "INFO") != "DEBUG")
+		| (if .level == "WARN" or .level == "ERROR" then "\(.level): " else "" end)
+			+ ((.msg // "") | tostring)
+			+ (if .module then " [\(.module)\(if .status then ", \(.status)" else "" end)]" else "" end)
+		| select(. != "")'
+}
+
+# journalctl and the formatter are joined by a named pipe rather than `|`, so the
+# script knows both pids: it stops journalctl (sudo passes the signal on), then waits
+# for the formatter to print what is left, so no line lands after the summary and
+# nothing is left running.
+start_follow() {
+	follow_dir="$(mktemp -d)"
+	mkfifo "${follow_dir}/log"
+	format_uupd_log <"${follow_dir}/log" &
+	format_pid=$!
+	sudo journalctl -u uupd.service -f -n 0 -o cat </dev/null >"${follow_dir}/log" &
+	follow_pid=$!
+}
+stop_follow() {
+	local fd
+	if [[ -n "${follow_pid}" ]]; then
+		sleep "${follow_flush}"
+		kill "${follow_pid}" 2>/dev/null || true
+		wait "${follow_pid}" 2>/dev/null || true
+		follow_pid=""
+	fi
+	if [[ -n "${format_pid}" ]]; then
+		# If journalctl was stopped before it opened the pipe, the formatter is still
+		# waiting for a writer. Opening the pipe read-write (which does not block on
+		# Linux) and closing it again releases it, and it then sees the end of input.
+		if kill -0 "${format_pid}" 2>/dev/null; then
+			exec {fd}<>"${follow_dir}/log"
+			exec {fd}>&-
+		fi
+		wait "${format_pid}" 2>/dev/null || true
+		format_pid=""
+	fi
+	if [[ -n "${follow_dir}" ]]; then
+		rm -rf "${follow_dir}"
+		follow_dir=""
+	fi
+}
+trap stop_follow EXIT
+
 staged=0
 if ((do_system)); then
 	echo "==> Updating the system image, Flatpaks and Homebrew"
+	# Ask for the password or fingerprint now, so the long silent wait that follows is
+	# not mistaken for the prompt still being open.
+	sudo -v
+	echo "==> Running the update; this can take several minutes. Progress follows."
+	SECONDS=0
+	start_follow
 	for ((attempt = 1; attempt <= attempts; attempt++)); do
 		# The same service the update timer runs; it carries the SELinux context bootc needs.
 		if sudo systemctl start uupd.service; then
@@ -96,6 +165,7 @@ if ((do_system)); then
 		sudo systemctl reset-failed uupd.service || true
 		sleep "${retry_delay}"
 	done
+	stop_follow
 
 	# uupd.service has ConditionACPower=true, so on battery systemd skips it and
 	# `systemctl start` still succeeds. Without this check the script would find
@@ -106,6 +176,8 @@ if ((do_system)); then
 		echo "omadora-update: plug in and run omadora-update again, or run 'sudo bootc upgrade' to update the system image on battery." >&2
 		exit 1
 	fi
+	# Only now, so a run skipped on battery does not report a finished update.
+	printf '==> System update finished in %dm%02ds\n' $((SECONDS / 60)) $((SECONDS % 60))
 
 	if ! boot_status_raw="$(sudo bootc status --json)"; then
 		echo "omadora-update: 'bootc status' failed, so I cannot tell whether a new system image is staged" >&2
