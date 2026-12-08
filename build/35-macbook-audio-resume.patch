@@ -1,0 +1,56 @@
+Restore the 12" MacBook speakers after system sleep.
+
+Applied by build/35-macbook-audio.sh to juicecultus/macbook12-audio-driver at
+the pinned commit, before its install script prepares the source tree. It
+targets the cs420x.c path (kernel 6.17 and later) only.
+
+1. cs4208_probe() runs setup_a1534() once and then swaps in
+   cs_4208_patch_ops_explicit, whose init is empty and whose suspend and
+   resume are commented out. On resume the core then calls the empty init, so
+   the codec wakes unconfigured. Add a resume that replays setup_a1534() and
+   play_a1534() and syncs the register cache.
+2. The swapped ops have no probe, so the core refuses to bind the driver again
+   (WARN_ON in sound/hda/common/bind.c) after a module reload. Point probe
+   back at cs_codec_probe.
+
+--- a/patch_cirrus/patch_cirrus_a1534_pcm.h
++++ b/patch_cirrus/patch_cirrus_a1534_pcm.h
+@@ -376,14 +376,38 @@
+ static void cs_4208_free_explicit(struct hda_codec *codec)
+ {
+ 	kfree(codec->spec);
++}
++
++/*
++ * System sleep powers the codec off, so it wakes with none of the setup that
++ * setup_a1534() did at probe. With no resume callback the HDA core would call
++ * the empty init above, leaving the speakers silent until a reboot. Replay the
++ * probe sequence (setup, then the speaker path), then restore the register
++ * cache, as the core does when a driver has no resume callback.
++ */
++static int cs_4208_resume_explicit(struct hda_codec *codec)
++{
++	codec_dbg(codec, "cs_4208_resume_explicit start");
++	setup_a1534(codec);
++	play_a1534(codec);
++	snd_hda_regmap_sync(codec);
++	codec_dbg(codec, "cs_4208_resume_explicit end");
++	return 0;
+ }
+ 
++/* Defined in cs420x.c after this header is included. */
++static int cs_codec_probe(struct hda_codec *codec,
++			  const struct hda_device_id *id);
++
+ // real def is CONFIG_PM
+ static const struct hda_codec_ops cs_4208_patch_ops_explicit = {
++	/* keep probe: the core refuses to bind a driver without it on reload */
++	.probe = cs_codec_probe,
+ 	.build_controls = cs_4208_build_controls_explicit,
+ 	.build_pcms = cs_4208_build_pcms_explicit,
+ 	.init = cs_4208_init_explicit,
+ 	.free = cs_4208_free_explicit,
++	.resume = cs_4208_resume_explicit,
+ 	//.unsol_event = snd_hda_jack_unsol_event, //cs_4208_jack_unsol_event,
+ //#ifdef UNDEF_CONFIG_PM
+ //      .suspend = cs_4208_suspend,
