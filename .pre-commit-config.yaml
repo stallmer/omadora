@@ -7,8 +7,12 @@ repos:
       - id: check-json
       - id: check-toml
       - id: check-yaml
+      # Unified diffs need their exact whitespace: a blank context line is a
+      # single space, and stripping it can stop the patch from applying.
       - id: end-of-file-fixer
+        exclude: '\.patch$'
       - id: trailing-whitespace
+        exclude: '\.patch$'
 
   # Brewfile validation has exactly one implementation: build/validate-brewfiles.sh.
   # This hook must stay a caller of that script and must never hand a repository
