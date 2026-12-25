@@ -72,9 +72,9 @@ jobs:
         # Luau interpreter.
         env:
           # renovate: datasource=github-releases depName=luau-lang/luau
-          LUAU_VERSION: "0.749"
+          LUAU_VERSION: "0.751"
           # sha256 of luau-ubuntu.zip for that release; update it with the version.
-          LUAU_SHA256: "f568cabf32f3ab69ce164de023cc0a089027092395b03ac66ec7093570f11bc4"
+          LUAU_SHA256: "5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9"
         run: |
           set -euo pipefail
           base="https://github.com/luau-lang/luau/releases/download/${LUAU_VERSION}"
