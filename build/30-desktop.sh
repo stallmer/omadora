@@ -32,6 +32,7 @@ set -euo pipefail
 #   alacritty                   terminal (ghostty is not in the repositories)
 #   chezmoi                     applies the user's own dotfiles repository (omadora-setup <repo>)
 #   nautilus                    file manager
+#   gvfs-smb                    SMB/Samba shares in Nautilus
 #   imv                         image viewer
 #   system-config-printer       printer setup (cups is already in the image)
 ###############################################################################
@@ -53,6 +54,7 @@ dnf5 install -y \
 	alacritty \
 	chezmoi \
 	nautilus \
+	gvfs-smb \
 	imv \
 	system-config-printer
 
