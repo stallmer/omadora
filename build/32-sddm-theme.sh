@@ -55,6 +55,22 @@ install -d -m0755 "${THEME_DIR}"
 cp -r "${src}/Assets" "${src}/Commons" "${src}/Helpers" "${src}/Widgets" \
 	"${src}/Main.qml" "${src}/metadata.desktop" "${src}/qmldir" \
 	"${src}/LICENSE" "${src}/README.md" "${THEME_DIR}/"
+# Qt 6.12 (Fedora 45) ships a built-in `Color` type that shadows the theme's
+# `Color` singleton, so every `Color.<name>` reads as undefined and the greeter
+# falls back to SDDM's plain default theme. Rename the singleton to
+# `ThemeColor` (file, qmldir entry and every use). The check afterwards fails the
+# build if a use was missed, which would silently bring the plain greeter back.
+mv "${THEME_DIR}/Commons/Color.qml" "${THEME_DIR}/Commons/ThemeColor.qml"
+sed -i 's/^singleton Color 1\.0 Color\.qml$/singleton ThemeColor 1.0 ThemeColor.qml/' "${THEME_DIR}/qmldir"
+grep -q '^singleton ThemeColor 1\.0 ThemeColor\.qml$' "${THEME_DIR}/qmldir"
+find "${THEME_DIR}" -name '*.qml' -print0 |
+	xargs -0 sed -i -E 's/\bColor\.(m[A-Z][A-Za-z]*|black|white|transparent|themeName|isDarkMode)\b/ThemeColor.\1/g'
+if grep -rEq --include='*.qml' '(^|[^A-Za-z])Color\.[A-Za-z]' "${THEME_DIR}"; then
+	echo "::error::the SDDM theme still uses the Color singleton by its old name" >&2
+	grep -rEn --include='*.qml' '(^|[^A-Za-z])Color\.[A-Za-z]' "${THEME_DIR}" >&2
+	exit 1
+fi
+
 chmod -R u=rwX,go=rX "${THEME_DIR}"
 chown -R root:root "${THEME_DIR}"
 
