@@ -103,7 +103,7 @@ format_uupd_log() {
 }
 
 # journalctl and the formatter are joined by a named pipe rather than `|`, so the
-# script knows both pids: it stops journalctl (sudo passes the signal on), then waits
+# script knows both pids: it stops journalctl (sudo, if used, passes the signal on), then waits
 # for the formatter to print what is left, so no line lands after the summary and
 # nothing is left running.
 start_follow() {
@@ -111,7 +111,16 @@ start_follow() {
 	mkfifo "${follow_dir}/log"
 	format_uupd_log <"${follow_dir}/log" &
 	format_pid=$!
-	sudo journalctl -u uupd.service -f -n 0 -o cat </dev/null >"${follow_dir}/log" &
+	# Read the journal without sudo when this user may (root, wheel, adm or
+	# systemd-journal). A second sudo running in the background next to the
+	# foreground `sudo systemctl start` fights it over the terminal mode and leaves
+	# output processing off, so every line starts where the last one ended (a
+	# "staircase"). sudo is only the fallback for users who cannot read the journal.
+	local -a journal_cmd=(journalctl)
+	if ((EUID != 0)) && ! grep -qwE 'wheel|adm|systemd-journal' <<<"$(id -nG)"; then
+		journal_cmd=(sudo journalctl)
+	fi
+	"${journal_cmd[@]}" -u uupd.service -f -n 0 -o cat </dev/null >"${follow_dir}/log" &
 	follow_pid=$!
 }
 stop_follow() {
